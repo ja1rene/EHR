@@ -169,6 +169,8 @@ ob_start();
         <p>Add one or more medicines below.</p>
     </div>
 
+    <div class="rx-allergy" id="rxAllergy" style="display:none;"></div>
+
     <div class="alert alert-error" id="rxAlert">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         <span id="rxAlertText"></span>
@@ -325,6 +327,7 @@ ob_start();
 .consult-entry-doctor { font-size: 0.78rem; color: var(--text-muted); }
 .consult-field { font-size: 0.84rem; margin-bottom: 6px; }
 .consult-field strong { color: var(--text-secondary); font-weight: 600; }
+.dx-code { font-family: monospace; font-weight: 800; color: var(--indigo-dark); background: var(--indigo-tint); padding: 1px 7px; border-radius: 6px; font-size: 0.78rem; }
 
 .vitals-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
 .vitals-table th { text-align: left; padding: 8px 10px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); border-bottom: 1.5px solid var(--border); }
@@ -403,6 +406,35 @@ ob_start();
 .medicine-row-labels { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr auto; gap: 8px; margin-bottom: 6px; }
 .medicine-row-labels span { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 
+.med-name-wrap { position: relative; min-width: 0; }
+.rx-results {
+    display: none; position: absolute; left: 0; top: calc(100% + 4px); z-index: 30;
+    min-width: 320px; max-width: 420px; max-height: 230px; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 14px 34px -12px rgba(27,23,48,0.3);
+}
+.rx-results.open { display: block; }
+.rx-option {
+    display: block; width: 100%; text-align: left; padding: 9px 12px; border: none;
+    border-bottom: 1px solid var(--border); background: none; cursor: pointer;
+    font-family: 'Plus Jakarta Sans', sans-serif; font-size: 0.83rem; color: inherit;
+}
+.rx-option:last-child { border-bottom: none; }
+.rx-option:hover, .rx-option:focus { background: var(--indigo-tint); outline: none; }
+.rx-empty { padding: 12px; font-size: 0.8rem; color: var(--text-muted); }
+.rx-strengths { display: none; flex-wrap: wrap; gap: 6px; align-items: center; margin: -2px 0 10px; }
+.rx-strengths-label { font-size: 0.72rem; font-weight: 700; color: var(--text-muted); margin-right: 2px; }
+.rx-chip {
+    padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+    font-size: 0.76rem; font-weight: 600; color: var(--indigo-dark); cursor: pointer; font-family: 'Plus Jakarta Sans', sans-serif;
+}
+.rx-chip:hover { background: var(--indigo-tint); }
+.rx-chip.active { background: var(--indigo); border-color: var(--indigo); color: #fff; }
+.rx-allergy {
+    background: #FDECEA; color: #B3261E; border: 1px solid #f2c6c3; border-radius: 8px;
+    padding: 10px 13px; font-size: 0.82rem; font-weight: 600; margin-bottom: 16px;
+}
+
 .btn-add-row {
     display: flex; align-items: center; gap: 6px; background: none; border: 1.5px dashed var(--border);
     color: var(--indigo); padding: 9px 14px; border-radius: 8px; font-size: 0.82rem; font-weight: 700;
@@ -427,6 +459,7 @@ ob_start();
 @media (max-width: 640px) {
     .medicine-row, .medicine-row-labels { grid-template-columns: 1fr; }
     .modal-card { padding: 26px 20px 22px; }
+    .rx-results { min-width: 0; right: 0; max-width: none; }
 }
 </style>
 <?php
@@ -575,7 +608,7 @@ async function loadConsultationHistory() {
                     <span class="consult-entry-doctor">${escapeHtml(c.doctor_name)}</span>
                 </div>
                 ${c.chief_complaint ? `<div class="consult-field"><strong>Chief Complaint:</strong> ${escapeHtml(c.chief_complaint)}</div>` : ''}
-                ${c.diagnosis ? `<div class="consult-field"><strong>Diagnosis:</strong> ${escapeHtml(c.diagnosis)}</div>` : ''}
+                ${(c.diagnosis || c.diagnosis_code) ? `<div class="consult-field"><strong>Diagnosis:</strong> ${c.diagnosis_code ? '<span class="dx-code">' + escapeHtml(c.diagnosis_code) + '</span> ' : ''}${escapeHtml(c.diagnosis || c.diagnosis_name || '')}</div>` : ''}
                 ${c.treatment_plan ? `<div class="consult-field"><strong>Treatment Plan:</strong> ${escapeHtml(c.treatment_plan)}</div>` : ''}
             `;
             listEl.appendChild(entry);
@@ -772,6 +805,139 @@ if (patientId) loadPrescriptions();
 const medicineRows = document.getElementById('medicineRows');
 let rowCounter = 0;
 
+function decodeEntities(str) {
+    const t = document.createElement('textarea');
+    t.innerHTML = str ?? '';
+    return t.value;
+}
+
+function attachRxAutocomplete(row, strengthBox) {
+    const nameInput   = row.querySelector('input[name="medicine_name[]"]');
+    const dosageInput = row.querySelector('input[name="dosage[]"]');
+    const results     = row.querySelector('.rx-results');
+    let timer = null;
+    let requestId = 0;
+
+    function closeResults() {
+        results.classList.remove('open');
+        results.innerHTML = '';
+    }
+
+    function showStrengths(strengths) {
+        strengthBox.innerHTML = '';
+        if (!strengths || strengths.length === 0) {
+            strengthBox.style.display = 'none';
+            return;
+        }
+        const label = document.createElement('span');
+        label.className = 'rx-strengths-label';
+        label.textContent = 'Common strengths:';
+        strengthBox.appendChild(label);
+        strengths.forEach(s => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'rx-chip';
+            chip.textContent = s.label;
+            chip.addEventListener('click', () => {
+                dosageInput.value = s.label;
+                strengthBox.querySelectorAll('.rx-chip').forEach(c => c.classList.remove('active'));
+                chip.classList.add('active');
+            });
+            strengthBox.appendChild(chip);
+        });
+        strengthBox.style.display = 'flex';
+    }
+
+    function pick(item) {
+        nameInput.value = item.name;
+        closeResults();
+        showStrengths(item.strengths);
+        dosageInput.focus();
+    }
+
+    function renderResults(list) {
+        results.innerHTML = '';
+        if (list.length === 0) {
+            results.innerHTML = '<div class="rx-empty">No match found. You can type the medicine manually.</div>';
+        } else {
+            list.forEach(item => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'rx-option';
+                btn.textContent = item.name;
+                btn.addEventListener('click', () => pick(item));
+                results.appendChild(btn);
+            });
+        }
+        results.classList.add('open');
+    }
+
+    nameInput.addEventListener('input', () => {
+        clearTimeout(timer);
+        strengthBox.style.display = 'none';
+        const term = nameInput.value.trim();
+        if (term.length < 2) {
+            closeResults();
+            return;
+        }
+        timer = setTimeout(async () => {
+            const myId = ++requestId;
+            try {
+                const response = await fetch('<?= base_url("api/rxterms_search.php") ?>?q=' + encodeURIComponent(term));
+                const data = await response.json();
+                if (myId !== requestId) return;
+                if (!data.success) {
+                    results.innerHTML = '<div class="rx-empty">' + escapeHtml(data.message || 'Drug lookup is unavailable. You can type the medicine manually.') + '</div>';
+                    results.classList.add('open');
+                    return;
+                }
+                renderResults(data.results);
+            } catch (err) {
+                if (myId !== requestId) return;
+                results.innerHTML = '<div class="rx-empty">Drug lookup is unavailable. You can type the medicine manually.</div>';
+                results.classList.add('open');
+            }
+        }, 300);
+    });
+
+    nameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+            const first = results.querySelector('.rx-option');
+            if (first) {
+                e.preventDefault();
+                first.focus();
+            }
+        } else if (e.key === 'Enter' && results.classList.contains('open')) {
+            e.preventDefault();
+            const first = results.querySelector('.rx-option');
+            if (first) first.focus();
+        } else if (e.key === 'Escape') {
+            closeResults();
+        }
+    });
+
+    results.addEventListener('keydown', (e) => {
+        const options = Array.from(results.querySelectorAll('.rx-option'));
+        const idx = options.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (idx < options.length - 1) options[idx + 1].focus();
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (idx > 0) options[idx - 1].focus();
+            else nameInput.focus();
+        } else if (e.key === 'Escape') {
+            closeResults();
+            nameInput.focus();
+        }
+    });
+}
+
+document.addEventListener('click', (e) => {
+    if (e.target.closest('.med-name-wrap')) return;
+    document.querySelectorAll('.rx-results.open').forEach(r => r.classList.remove('open'));
+});
+
 function addMedicineRow() {
     rowCounter++;
     const row = document.createElement('div');
@@ -783,7 +949,10 @@ function addMedicineRow() {
         medicineRows.appendChild(labels);
     }
     row.innerHTML = `
-        <input type="text" name="medicine_name[]" placeholder="e.g. Amoxicillin">
+        <div class="med-name-wrap">
+            <input type="text" name="medicine_name[]" placeholder="e.g. Amoxicillin" autocomplete="off">
+            <div class="rx-results"></div>
+        </div>
         <input type="text" name="dosage[]" placeholder="500mg">
         <input type="text" name="frequency[]" placeholder="3x daily">
         <input type="text" name="duration[]" placeholder="7 days">
@@ -791,6 +960,10 @@ function addMedicineRow() {
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
     `;
+
+    const strengthBox = document.createElement('div');
+    strengthBox.className = 'rx-strengths';
+
     // A second row for instructions, spanning full width beneath.
     const instrRow = document.createElement('input');
     instrRow.type = 'text';
@@ -802,11 +975,15 @@ function addMedicineRow() {
     // added one at a time by this same function, not bulk-rendered.
     row.querySelector('.btn-remove-row').addEventListener('click', () => {
         row.remove();
+        strengthBox.remove();
         instrRow.remove();
     });
 
     medicineRows.appendChild(row);
+    medicineRows.appendChild(strengthBox);
     medicineRows.appendChild(instrRow);
+
+    attachRxAutocomplete(row, strengthBox);
 }
 
 // Start with one row by default when the modal opens.
@@ -823,6 +1000,17 @@ function openRxModal() {
     resetMedicineRows();
     document.getElementById('rxForm').reset();
     document.getElementById('rxAlert').classList.remove('show');
+
+    const allergyBox  = document.getElementById('rxAllergy');
+    const allergyText = decodeEntities((document.getElementById('f_allergies').value || '').trim());
+    if (allergyText) {
+        allergyBox.textContent = 'Allergies on file: ' + allergyText;
+        allergyBox.style.display = 'block';
+    } else {
+        allergyBox.textContent = '';
+        allergyBox.style.display = 'none';
+    }
+
     rxModal.classList.add('open');
     requestAnimationFrame(() => rxModal.classList.add('show'));
     document.body.style.overflow = 'hidden';

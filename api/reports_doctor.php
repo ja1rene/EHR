@@ -50,22 +50,35 @@ foreach ($statusRows as $row) {
     $statusBreakdown[$row['status']] = (int)$row['cnt'];
 }
 
-// Diagnosis frequency — grouped by exact text match. This is a real
-// limitation of a free-text diagnosis field (no coded catalog), so
-// "Hypertension" and "hypertension, uncontrolled" count separately.
-// Flagged clearly in the UI rather than presented as more precise
-// than it is.
 $stmt = $conn->prepare(
-    "SELECT diagnosis, COUNT(*) AS cnt FROM consultations
+    "SELECT diagnosis_code, MAX(diagnosis_name) AS diagnosis_name, COUNT(*) AS cnt
+     FROM consultations
      WHERE doctor_id = ? AND DATE(created_at) BETWEEN ? AND ?
-       AND diagnosis IS NOT NULL AND diagnosis != ''
-     GROUP BY diagnosis
-     ORDER BY cnt DESC, diagnosis ASC
+       AND diagnosis_code IS NOT NULL AND diagnosis_code != ''
+     GROUP BY diagnosis_code
+     ORDER BY cnt DESC, diagnosis_code ASC
      LIMIT 10"
 );
 $stmt->bind_param("iss", $doctorId, $dateFrom, $dateTo);
 $stmt->execute();
-$diagnosisFrequency = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+$codedRows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+$stmt->close();
+
+$codedRows = array_map(function ($r) {
+    $r['cnt'] = (int)$r['cnt'];
+    return $r;
+}, $codedRows);
+
+$stmt = $conn->prepare(
+    "SELECT
+        COALESCE(SUM(diagnosis_code IS NOT NULL AND diagnosis_code != ''), 0) AS coded,
+        COALESCE(SUM((diagnosis_code IS NULL OR diagnosis_code = '') AND diagnosis IS NOT NULL AND diagnosis != ''), 0) AS uncoded
+     FROM consultations
+     WHERE doctor_id = ? AND DATE(created_at) BETWEEN ? AND ?"
+);
+$stmt->bind_param("iss", $doctorId, $dateFrom, $dateTo);
+$stmt->execute();
+$coverage = $stmt->get_result()->fetch_assoc();
 $stmt->close();
 
 echo json_encode([
@@ -75,5 +88,7 @@ echo json_encode([
     "total_consultations" => (int)$totalConsultations,
     "distinct_patients" => (int)$distinctPatients,
     "status_breakdown" => $statusBreakdown,
-    "diagnosis_frequency" => $diagnosisFrequency,
+    "diagnosis_coded" => $codedRows,
+    "coded_total" => (int)$coverage['coded'],
+    "uncoded_total" => (int)$coverage['uncoded'],
 ]);

@@ -63,7 +63,7 @@ if (!$patient) {
 
 // Recent diagnoses (free text on each consultation, newest first).
 $dxStmt = $conn->prepare(
-    "SELECT c.created_at, c.chief_complaint, c.diagnosis, u.full_name AS doctor_name
+    "SELECT c.created_at, c.chief_complaint, c.diagnosis, c.diagnosis_code, u.full_name AS doctor_name
      FROM consultations c JOIN users u ON c.doctor_id = u.user_id
      WHERE c.patient_id = ? AND c.diagnosis IS NOT NULL AND c.diagnosis != ''
      ORDER BY c.created_at DESC LIMIT 5"
@@ -340,7 +340,12 @@ body { font-family: 'Plus Jakarta Sans', 'Segoe UI', Arial, sans-serif; backgrou
             <?php foreach ($diagnoses as $dx): ?>
                 <tr>
                     <td><?= h(date('M j, Y', strtotime($dx['created_at']))) ?></td>
-                    <td><strong><?= h($dx['diagnosis']) ?></strong></td>
+                    <td>
+                        <?php if (!empty($dx['diagnosis_code'])): ?>
+                            <strong><?= h($dx['diagnosis_code']) ?></strong> ·
+                        <?php endif; ?>
+                        <strong><?= h($dx['diagnosis']) ?></strong>
+                    </td>
                     <td><?= $dx['chief_complaint'] ? h($dx['chief_complaint']) : '—' ?></td>
                     <td><?= h($dx['doctor_name']) ?></td>
                 </tr>

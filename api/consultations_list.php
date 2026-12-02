@@ -12,8 +12,8 @@ if ($patient_id <= 0) {
 }
 
 $stmt = $conn->prepare(
-    "SELECT c.consultation_id, c.chief_complaint, c.symptoms, c.physical_exam,
-            c.diagnosis, c.treatment_plan, c.doctor_notes, c.created_at,
+        "SELECT c.consultation_id, c.chief_complaint, c.symptoms, c.physical_exam,
+            c.diagnosis, c.diagnosis_code, c.diagnosis_name, c.treatment_plan, c.doctor_notes, c.created_at,
             u.full_name AS doctor_name
      FROM consultations c
      JOIN users u ON c.doctor_id = u.user_id

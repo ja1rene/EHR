@@ -35,6 +35,20 @@ foreach ($statusRows as $row) {
     $statusBreakdown[$row['status']] = (int)$row['cnt'];
 }
 
+$topDiagnoses = $conn->query(
+    "SELECT diagnosis_code, MAX(diagnosis_name) AS diagnosis_name, COUNT(*) AS cnt
+     FROM consultations
+     WHERE diagnosis_code IS NOT NULL AND diagnosis_code != ''
+     GROUP BY diagnosis_code
+     ORDER BY cnt DESC, diagnosis_code ASC
+     LIMIT 10"
+)->fetch_all(MYSQLI_ASSOC);
+
+$topDiagnoses = array_map(function ($r) {
+    $r['cnt'] = (int)$r['cnt'];
+    return $r;
+}, $topDiagnoses);
+
 // Audit activity volume, last 7 days.
 $auditTrend = $conn->query(
     "SELECT DATE(created_at) AS day, COUNT(*) AS cnt
@@ -53,5 +67,6 @@ echo json_encode([
     "total_lab_results" => (int)$totalLabResults,
     "consults_per_doctor" => $consultsPerDoctor,
     "status_breakdown" => $statusBreakdown,
+    "top_diagnoses" => $topDiagnoses,
     "audit_trend" => $auditTrend,
 ]);

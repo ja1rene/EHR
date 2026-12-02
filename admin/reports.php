@@ -18,7 +18,7 @@ ob_start();
 ?>
 <div class="report-note">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>
-    System-wide totals only — no individual patient records or clinical details are shown here, consistent with the Administrator role's access boundaries.
+    System-wide totals only — no individual patient records or clinical details are shown here, consistent with the Administrator role's access boundaries. Diagnosis figures are anonymous counts by ICD-10-CM code, with no patient names or details.
 </div>
 
 <div class="section-block">
@@ -63,9 +63,26 @@ ob_start();
 </div>
 
 <div class="section-block">
+    <div class="section-block-title">Most Common Diagnoses (All-Time)</div>
+    <div class="card" id="diagnosisChartCard"></div>
+</div>
+
+<div class="section-block">
     <div class="section-block-title">Audit Activity — Last 7 Days</div>
     <div class="card" id="auditChartCard"></div>
 </div>
+
+<style>
+.dx-row { padding: 11px 0; border-bottom: 1px solid var(--border); }
+.dx-row:first-child { padding-top: 0; }
+.dx-row:last-child { border-bottom: none; padding-bottom: 0; }
+.dx-top { display: flex; align-items: baseline; gap: 10px; margin-bottom: 7px; }
+.dx-code { font-family: monospace; font-weight: 800; font-size: 0.78rem; color: var(--indigo-dark); background: var(--indigo-tint); padding: 1px 8px; border-radius: 6px; flex-shrink: 0; }
+.dx-name { font-size: 0.84rem; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dx-count { font-weight: 700; font-size: 0.86rem; flex-shrink: 0; }
+.dx-track { height: 8px; background: var(--bg); border-radius: 999px; overflow: hidden; }
+.dx-fill { height: 100%; border-radius: 999px; background: var(--indigo); }
+</style>
 <?php
 $page_content = ob_get_clean();
 require __DIR__ . "/../includes/dashboard_shell.php";
@@ -115,6 +132,23 @@ async function loadReport() {
                     <span class="bar-chart-label">${escapeHtml(d.full_name)}</span>
                     <div class="bar-chart-track"><div class="bar-chart-fill" style="width:${(d.cnt/maxDoc*100)}%;background:#0F3D3E;"></div></div>
                     <span class="bar-chart-value">${d.cnt}</span>
+                </div>
+            `).join('');
+        }
+
+        const diagnosisCard = document.getElementById('diagnosisChartCard');
+        if (!data.top_diagnoses || data.top_diagnoses.length === 0) {
+            diagnosisCard.innerHTML = '<div style="text-align:center;color:var(--text-muted);font-size:0.85rem;padding:24px;">No coded diagnoses recorded yet.</div>';
+        } else {
+            const maxDx = Math.max(...data.top_diagnoses.map(d => d.cnt), 1);
+            diagnosisCard.innerHTML = data.top_diagnoses.map(d => `
+                <div class="dx-row">
+                    <div class="dx-top">
+                        <span class="dx-code">${escapeHtml(d.diagnosis_code)}</span>
+                        <span class="dx-name">${escapeHtml(d.diagnosis_name || '')}</span>
+                        <span class="dx-count">${d.cnt}</span>
+                    </div>
+                    <div class="dx-track"><div class="dx-fill" style="width:${(d.cnt / maxDx * 100)}%;"></div></div>
                 </div>
             `).join('');
         }
